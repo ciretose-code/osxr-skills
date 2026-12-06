@@ -32,6 +32,7 @@ Options:
 Environment overrides:
   NOTARY_PROFILE       Keychain profile (default: osxr.json notaryProfile)
   MINISIGN_SECRET_KEY  Path to minisign secret (default: ~/.config/osxr/minisign.key)
+  OSXR_PASSWORD_PROMPT gui (default, macOS dialog) | terminal (minisign prompts on the tty)
   OSXR_CONFIG          Path to osxr.json (skip walk-up from cwd)
   OSXR_PR_WAIT_SECONDS How long to wait for the bump PR to merge (default 1800)
 
@@ -475,8 +476,30 @@ SUMS_PATH="build/SHA256SUMS"
   cd "$(dirname "$DMG_PATH")"
   shasum -a 256 "$(basename "$DMG_PATH")"
 ) > "$SUMS_PATH"
-minisign -Sm "$SUMS_PATH" -s "$MINISIGN_SECRET_KEY" \
-  -t "SHA256SUMS for $(basename "$DMG_PATH")"
+minisign_sign() {
+  local trusted="SHA256SUMS for $(basename "$DMG_PATH")"
+  # OSXR_PASSWORD_PROMPT=terminal lets minisign prompt on the tty itself.
+  if [ "${OSXR_PASSWORD_PROMPT:-gui}" = "terminal" ] || [ "$(uname)" != "Darwin" ]; then
+    minisign -Sm "$SUMS_PATH" -s "$MINISIGN_SECRET_KEY" -t "$trusted"
+    return
+  fi
+  # Default: ask in a native dialog (hidden input) and feed minisign over stdin, so signing
+  # works with or without a terminal (e.g. when run from an agent shell).
+  local attempt pw
+  for attempt in 1 2 3; do
+    pw="$(osascript -e 'text returned of (display dialog "Minisign key password for the release signature:" default answer "" with hidden answer with title "osxr release" with icon note buttons {"Cancel", "Sign"} default button "Sign")' 2>/dev/null)" \
+      || die "minisign password prompt cancelled"
+    if printf '%s\n' "$pw" | minisign -Sm "$SUMS_PATH" -s "$MINISIGN_SECRET_KEY" -t "$trusted"; then
+      pw=""
+      return 0
+    fi
+    pw=""
+    echo "  minisign signing failed (attempt ${attempt}/3) — wrong password?" >&2
+  done
+  die "minisign signing failed after 3 attempts"
+}
+rm -f "${SUMS_PATH}.minisig"
+minisign_sign
 SIG_PATH="${SUMS_PATH}.minisig"
 CHECKSUM=$(awk '{print $1}' "$SUMS_PATH")
 echo "  ${SUMS_PATH} + ${SIG_PATH}"
