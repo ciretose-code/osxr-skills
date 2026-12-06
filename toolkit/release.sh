@@ -264,8 +264,10 @@ case "$VERSION_SOURCE" in
     [ -n "$NEW_VERSION" ] && VERSION="$NEW_VERSION"
     BUILD=$((BUILD + 1))
     sed -i '' -E "s/^([[:space:]]*MARKETING_VERSION: )\"[^\"]*\"/\1\"${VERSION}\"/" "$PROJECT_YML"
-    sed -i '' -E "s/^([[:space:]]*CFBundleShortVersionString: )\"[^\"]*\"/\1\"${VERSION}\"/" "$PROJECT_YML"
-    sed -i '' -E "s/^([[:space:]]*CFBundleVersion: )\"[^\"]*\"/\1\"${BUILD}\"/" "$PROJECT_YML"
+    # Only literal values: a target that points at $(MARKETING_VERSION) or $(CURRENT_PROJECT_VERSION)
+    # must keep the reference, or it becomes a second, stale source of truth.
+    sed -i '' -E "s/^([[:space:]]*CFBundleShortVersionString: )\"[^\"\$]*\"/\1\"${VERSION}\"/" "$PROJECT_YML"
+    sed -i '' -E "s/^([[:space:]]*CFBundleVersion: )\"[^\"\$]*\"/\1\"${BUILD}\"/" "$PROJECT_YML"
     xcodegen generate >/dev/null
     COMMIT_PATHS+=("$PROJECT_YML" "$PROJECT/project.pbxproj")
     if [ -n "$INFO_PLIST" ] && [ -f "$INFO_PLIST" ]; then
