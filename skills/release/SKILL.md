@@ -23,8 +23,8 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
    $T/release.sh 1.2
    ```
    Builds archive → Developer ID export → signature checks → DMG. Skips
-   notarize, GitHub publish, and push. Show the user the DMG path and the
-   "revert version bump" lines.
+   notarize, GitHub publish, and push. Show the user the DMG path. The version
+   bump is reverted automatically on exit, so the tree is clean for `--apply`.
 4. **Screenshots?** If README or release notes need fresh shots, osxr:screenshots
    before `--apply` (optional).
 5. **Apply — only on the user's explicit go-ahead in this conversation.**
@@ -93,7 +93,7 @@ release is then created against the merge commit's full SHA.
 | `push declined … must be made through a pull request` | Handled by `releaseVia: auto` (PR route). Older script versions failed here after notarizing; update the plugin |
 | Timed out waiting for the bump PR | Merge it on GitHub, then create the release by hand with the command the script printed (DMG + checksums are in `build/`) |
 | `tag already exists` | bump already shipped, or failed mid-flight — inspect `git tag` / `gh release list` |
-| Dry-run left a version bump | `git checkout --` the paths the script printed |
+| Version bump left in the tree | Not expected: the script reverts it on a dry run, a failed test or any exit before the bump is committed. If an old script version left one, `git checkout --` the changed files (and `xcodegen generate` for xcodegen projects) |
 
 ## After a successful `--apply`
 

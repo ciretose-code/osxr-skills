@@ -148,7 +148,29 @@ cleanup() {
     hdiutil detach "$MOUNT_DIR" -quiet -force 2>/dev/null || true
   fi
 }
-trap cleanup EXIT
+
+# The version bump edits tracked files before the tests, archive and notarization. If the run
+# ends for any reason before the bump is committed (a failed test, a dry run, Ctrl-C), undo it,
+# so the next run's clean-tree check passes. The preflight guarantees the tree was clean, so
+# every file changed after the bump step belongs to it (including generated ones).
+BUMP_PENDING=false
+BUMPED_FILES=()
+revert_bump() {
+  [ "$BUMP_PENDING" = true ] || return 0
+  BUMP_PENDING=false
+  if [ "${#BUMPED_FILES[@]}" -gt 0 ]; then
+    git checkout -q -- "${BUMPED_FILES[@]}" 2>/dev/null || true
+  fi
+  if [ "$VERSION_SOURCE" = "xcodegen" ]; then
+    xcodegen generate >/dev/null 2>&1 || true
+  fi
+  echo "  reverted the version bump"
+}
+on_exit() {
+  cleanup
+  revert_bump
+}
+trap on_exit EXIT
 
 # ── 1. Preflight ───────────────────────────────────────────────────────────────
 step "Preflight"
@@ -264,6 +286,11 @@ esac
 while IFS= read -r extra; do
   [ -n "$extra" ] && COMMIT_PATHS+=("$extra")
 done < <(json_get commitPaths "" 2>/dev/null || true)
+
+while IFS= read -r changed; do
+  BUMPED_FILES+=("$changed")
+done < <(git diff --name-only)
+BUMP_PENDING=true
 
 TAG="v${VERSION}.${BUILD}"
 git rev-parse "$TAG" >/dev/null 2>&1 && die "tag ${TAG} already exists"
@@ -421,10 +448,7 @@ if [ "$APPLY" = false ]; then
   echo ""
   echo "✅ Dry run complete — built and signed, nothing notarized or published."
   echo "   DMG: ${DMG_PATH}"
-  echo "   Revert the version bump with: git checkout -- ${COMMIT_PATHS[*]}"
-  if [ "$VERSION_SOURCE" = "xcodegen" ]; then
-    echo "   Then re-run: xcodegen generate"
-  fi
+  echo "   The version bump is reverted on exit, so the tree is clean for --apply."
   echo "   Full release: $0 --apply"
   exit 0
 fi
@@ -471,6 +495,17 @@ BUMP_BRANCH="release/${TAG}"
 git checkout -q -b "$BUMP_BRANCH"
 git add "${COMMIT_PATHS[@]}"
 git commit -q -m "Release ${TAG}"
+BUMP_PENDING=false   # committed on the bump branch; nothing left to undo
+# Files the bump touched that are not part of the release commit (generated ones, such as an
+# Info.plist xcodegen rewrites) would otherwise stay modified: put them back.
+for bumped in "${BUMPED_FILES[@]}"; do
+  in_commit=false
+  for committed in "${COMMIT_PATHS[@]}"; do [ "$bumped" = "$committed" ] && in_commit=true; done
+  if [ "$in_commit" = false ]; then
+    git checkout -q -- "$bumped" 2>/dev/null || true
+    echo "  not part of the release commit, reverted: ${bumped}"
+  fi
+done
 
 LANDED=false
 if [ "$RELEASE_VIA" != "pr" ]; then
