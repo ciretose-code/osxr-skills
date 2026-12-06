@@ -23,8 +23,8 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
    $T/release.sh 1.2
    ```
    Builds archive → Developer ID export → signature checks → DMG. Skips
-   notarize, GitHub publish, and push. Show the user the DMG path and the
-   "revert version bump" lines.
+   notarize, GitHub publish, and push. Show the user the DMG path. The version
+   bump is reverted automatically on exit, so the tree is clean for `--apply`.
 4. **Screenshots?** If README or release notes need fresh shots, osxr:screenshots
    before `--apply` (optional).
 5. **Apply — only on the user's explicit go-ahead in this conversation.**
@@ -34,7 +34,8 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
    $T/release.sh 1.2 --apply
    ```
    Notarizes + staples the app, builds DMG, notarizes + staples the DMG,
-   minisign-signs `SHA256SUMS`, commits the version bump, pushes, creates the
+   minisign-signs `SHA256SUMS`, commits the version bump (direct push, or a PR it opens and merges when the
+   branch is protected), creates the
    GitHub release with DMG + checksums.
 
 ## What the script does
@@ -50,7 +51,7 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
 | DMG (Applications alias + optional background) | yes | yes |
 | Notarize + staple DMG | no | yes |
 | SHA256SUMS + minisign | no | yes |
-| Commit bump, push, `gh release create` | no | yes |
+| Commit bump on `release/<tag>`, land it (push, or PR + merge), `gh release create` at the landed commit | no | yes |
 
 ## Version sources (`osxr.json` → `versionSource`)
 
@@ -60,12 +61,26 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
 
 Tag format: `v{MARKETING_VERSION}.{BUILD}`.
 
+## Protected release branch (`releaseVia`)
+
+If `releaseBranch` only accepts pull requests (GitHub: "Changes must be made through a pull
+request"), the script handles it after notarization, so nothing is wasted. The bump is
+committed on `release/<tag>`; with `releaseVia: "auto"` (default) the script tries a direct
+push, and on rejection pushes the branch, opens a PR, merges it (`--merge`, then `--squash`,
+`--rebase`; auto-merge if checks are pending) and waits for it to land. If a review is required,
+merge the PR on GitHub while the script waits (`OSXR_PR_WAIT_SECONDS`, default 1800). The
+release is then created against the merge commit's full SHA.
+
+- `"pr"` — always use a PR (skip the direct push attempt).
+- `"push"` — direct push only; fail if the branch is protected.
+
 ## Env overrides
 
 - `NOTARY_PROFILE` — keychain profile name
 - `MINISIGN_SECRET_KEY` — default `~/.config/osxr/minisign.key` (or `osxr.json` → `minisignSecretKey`)
 - `minisignPublicKeyURL` in `osxr.json` — required for `--apply` (your published `.pub`)
 - `OSXR_CONFIG` — path to `osxr.json` if not walking up from cwd
+- `OSXR_PR_WAIT_SECONDS` — how long to wait for the bump PR to merge (default 1800)
 
 ## Common mistakes
 
@@ -75,8 +90,10 @@ Tag format: `v{MARKETING_VERSION}.{BUILD}`.
 | `no Developer ID Application certificate` | osxr:setup step 2 |
 | `DEVELOPMENT_TEAM is empty` | local xcconfig (osxr:setup step 4) |
 | `no notary keychain profile` | osxr:setup step 3; only required for `--apply` |
+| `push declined … must be made through a pull request` | Handled by `releaseVia: auto` (PR route). Older script versions failed here after notarizing; update the plugin |
+| Timed out waiting for the bump PR | Merge it on GitHub, then create the release by hand with the command the script printed (DMG + checksums are in `build/`) |
 | `tag already exists` | bump already shipped, or failed mid-flight — inspect `git tag` / `gh release list` |
-| Dry-run left a version bump | `git checkout --` the paths the script printed |
+| Version bump left in the tree | Not expected: the script reverts it on a dry run, a failed test or any exit before the bump is committed. If an old script version left one, `git checkout --` the changed files (and `xcodegen generate` for xcodegen projects) |
 
 ## After a successful `--apply`
 

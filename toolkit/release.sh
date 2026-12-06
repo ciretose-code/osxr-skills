@@ -24,7 +24,8 @@ Usage (from anywhere inside a project with osxr.json):
 
 Options:
   [VERSION]       Optional marketing version (e.g. 1.2). Build always bumps.
-  --apply         Notarize, staple, minisign, commit, push, gh release create
+  --apply         Notarize, staple, minisign, land the version bump (push, or a PR that
+                  is opened and merged when the branch is protected), gh release create
   --dry-run       Build + sign + DMG only (default)
   -h, --help      Show this help and exit (works without osxr.json)
 
@@ -32,6 +33,9 @@ Environment overrides:
   NOTARY_PROFILE       Keychain profile (default: osxr.json notaryProfile)
   MINISIGN_SECRET_KEY  Path to minisign secret (default: ~/.config/osxr/minisign.key)
   OSXR_CONFIG          Path to osxr.json (skip walk-up from cwd)
+  OSXR_PR_WAIT_SECONDS How long to wait for the bump PR to merge (default 1800)
+
+osxr.json "releaseVia": auto (default; push, else PR) | pr | push
 EOF
 }
 
@@ -144,7 +148,29 @@ cleanup() {
     hdiutil detach "$MOUNT_DIR" -quiet -force 2>/dev/null || true
   fi
 }
-trap cleanup EXIT
+
+# The version bump edits tracked files before the tests, archive and notarization. If the run
+# ends for any reason before the bump is committed (a failed test, a dry run, Ctrl-C), undo it,
+# so the next run's clean-tree check passes. The preflight guarantees the tree was clean, so
+# every file changed after the bump step belongs to it (including generated ones).
+BUMP_PENDING=false
+BUMPED_FILES=()
+revert_bump() {
+  [ "$BUMP_PENDING" = true ] || return 0
+  BUMP_PENDING=false
+  if [ "${#BUMPED_FILES[@]}" -gt 0 ]; then
+    git checkout -q -- "${BUMPED_FILES[@]}" 2>/dev/null || true
+  fi
+  if [ "$VERSION_SOURCE" = "xcodegen" ]; then
+    xcodegen generate >/dev/null 2>&1 || true
+  fi
+  echo "  reverted the version bump"
+}
+on_exit() {
+  cleanup
+  revert_bump
+}
+trap on_exit EXIT
 
 # ── 1. Preflight ───────────────────────────────────────────────────────────────
 step "Preflight"
@@ -260,6 +286,11 @@ esac
 while IFS= read -r extra; do
   [ -n "$extra" ] && COMMIT_PATHS+=("$extra")
 done < <(json_get commitPaths "" 2>/dev/null || true)
+
+while IFS= read -r changed; do
+  BUMPED_FILES+=("$changed")
+done < <(git diff --name-only)
+BUMP_PENDING=true
 
 TAG="v${VERSION}.${BUILD}"
 git rev-parse "$TAG" >/dev/null 2>&1 && die "tag ${TAG} already exists"
@@ -417,10 +448,7 @@ if [ "$APPLY" = false ]; then
   echo ""
   echo "✅ Dry run complete — built and signed, nothing notarized or published."
   echo "   DMG: ${DMG_PATH}"
-  echo "   Revert the version bump with: git checkout -- ${COMMIT_PATHS[*]}"
-  if [ "$VERSION_SOURCE" = "xcodegen" ]; then
-    echo "   Then re-run: xcodegen generate"
-  fi
+  echo "   The version bump is reverted on exit, so the tree is clean for --apply."
   echo "   Full release: $0 --apply"
   exit 0
 fi
@@ -451,17 +479,93 @@ SIG_PATH="${SUMS_PATH}.minisig"
 CHECKSUM=$(awk '{print $1}' "$SUMS_PATH")
 echo "  ${SUMS_PATH} + ${SIG_PATH}"
 
-# ── 11. Commit bump, then publish ──────────────────────────────────────────────
+# ── 11. Land the version bump, then publish ───────────────────────────────────
+# The bump is committed on its own branch first. Then it reaches RELEASE_BRANCH either by a
+# direct push or, when that branch only takes pull requests, through a PR that is opened and
+# merged here. Either way the release is created against the commit on RELEASE_BRANCH.
+#   releaseVia (osxr.json): auto (default) = try a push, fall back to a PR if it is rejected
+#                           pr   = always use a PR
+#                           push = push only; fail if the branch is protected
+RELEASE_VIA="$(json_get releaseVia auto)"
+case "$RELEASE_VIA" in auto|pr|push) ;; *) die "releaseVia must be auto, pr or push (got '${RELEASE_VIA}')" ;; esac
+PR_WAIT_SECONDS="${OSXR_PR_WAIT_SECONDS:-1800}"
+
 step "Committing ${TAG}"
+BUMP_BRANCH="release/${TAG}"
+git checkout -q -b "$BUMP_BRANCH"
 git add "${COMMIT_PATHS[@]}"
 git commit -q -m "Release ${TAG}"
-git push -q origin "$RELEASE_BRANCH"
+BUMP_PENDING=false   # committed on the bump branch; nothing left to undo
+# Files the bump touched that are not part of the release commit (generated ones, such as an
+# Info.plist xcodegen rewrites) would otherwise stay modified: put them back.
+for bumped in "${BUMPED_FILES[@]}"; do
+  in_commit=false
+  for committed in "${COMMIT_PATHS[@]}"; do [ "$bumped" = "$committed" ] && in_commit=true; done
+  if [ "$in_commit" = false ]; then
+    git checkout -q -- "$bumped" 2>/dev/null || true
+    echo "  not part of the release commit, reverted: ${bumped}"
+  fi
+done
+
+LANDED=false
+if [ "$RELEASE_VIA" != "pr" ]; then
+  if git push -q origin "${BUMP_BRANCH}:${RELEASE_BRANCH}"; then
+    LANDED=true
+  elif [ "$RELEASE_VIA" = "push" ]; then
+    die "push to ${RELEASE_BRANCH} was rejected and releaseVia=push.
+       The notarized DMG is in ${DMG_PATH}; the bump commit is on branch ${BUMP_BRANCH}."
+  else
+    echo "  push to ${RELEASE_BRANCH} was rejected (protected branch?) — using a pull request"
+  fi
+fi
+
+if [ "$LANDED" = false ]; then
+  step "Landing the bump through a pull request"
+  git push -q -u origin "$BUMP_BRANCH"
+  PR_URL=$(gh pr create --base "$RELEASE_BRANCH" --head "$BUMP_BRANCH" \
+    --title "Release ${TAG}" \
+    --body "Version bump for ${APP_NAME} ${VERSION} (build ${BUILD}), opened by osxr release.sh. The GitHub release is created from the merge commit once this lands.")
+  echo "  ${PR_URL}"
+
+  # Merge it now if the rules allow; otherwise set auto-merge. A person can also merge it
+  # while this waits (required reviews or checks).
+  MERGE_METHOD_OK=false
+  for method in --merge --squash --rebase; do
+    if gh pr merge "$PR_URL" "$method" --delete-branch >/dev/null 2>&1; then MERGE_METHOD_OK=true; break; fi
+  done
+  if [ "$MERGE_METHOD_OK" = false ]; then
+    for method in --merge --squash --rebase; do
+      if gh pr merge "$PR_URL" "$method" --auto --delete-branch >/dev/null 2>&1; then break; fi
+    done
+  fi
+
+  echo "  waiting for the PR to merge (up to $((PR_WAIT_SECONDS / 60)) min) — merge it on GitHub if it needs a review"
+  WAITED=0
+  until [ "$(gh pr view "$PR_URL" --json state -q .state)" = "MERGED" ]; do
+    [ "$(gh pr view "$PR_URL" --json state -q .state)" = "CLOSED" ] && die "${PR_URL} was closed without merging"
+    [ "$WAITED" -lt "$PR_WAIT_SECONDS" ] || die "timed out waiting for ${PR_URL} to merge.
+       The notarized DMG, SHA256SUMS and signature are in build/. After it merges, create the
+       release by hand: gh release create ${TAG} ${DMG_PATH} ${SUMS_PATH} ${SIG_PATH} \\
+         --target \$(git rev-parse origin/${RELEASE_BRANCH}) --title \"${APP_NAME} ${VERSION}\""
+    sleep 10
+    WAITED=$((WAITED + 10))
+  done
+fi
+
+git checkout -q "$RELEASE_BRANCH"
+git pull -q --ff-only origin "$RELEASE_BRANCH"
+git branch -D "$BUMP_BRANCH" >/dev/null 2>&1 || true
+# gh wants a branch or a full SHA as the target, not an abbreviation.
+RELEASE_SHA=$(git rev-parse HEAD)
+git merge-base --is-ancestor "$RELEASE_SHA" "origin/${RELEASE_BRANCH}" \
+  || die "${RELEASE_BRANCH} is not in sync with origin after landing the bump"
 
 step "Publishing GitHub release"
 gh release create "$TAG" \
   "$DMG_PATH" \
   "$SUMS_PATH" \
   "$SIG_PATH" \
+  --target "$RELEASE_SHA" \
   --title "${APP_NAME} ${VERSION}" \
   --notes "$(cat <<EOF
 SHA-256: ${CHECKSUM}

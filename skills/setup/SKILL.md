@@ -268,11 +268,8 @@ verify Developer ID + hardened runtime, build a DMG — then exit without
 notarizing. Show the user the summary. If preflight fails, fix the cited step
 above before continuing.
 
-Revert the version bump after a dry run if you are not shipping:
-
-```sh
-git checkout -- <paths the script printed>
-```
+The script reverts the version bump itself when a dry run (or any failed run) exits before the
+bump is committed, so there is nothing to clean up before `--apply`.
 
 ### 11. Migrating a project with `Scripts/release.sh`
 
