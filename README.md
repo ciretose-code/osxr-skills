@@ -39,7 +39,7 @@ In each project, run `/osxr:setup`.
 ```sh
 $T/release.sh --help    # flags and env overrides
 $T/release.sh           # build + sign + DMG only
-$T/release.sh --apply   # notarize, minisign, gh release, push
+$T/release.sh --apply   # notarize, minisign, land the bump (push, or PR + merge if protected), gh release
 $T/release.sh 1.2 --apply
 ```
 
