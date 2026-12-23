@@ -588,6 +588,11 @@ git merge-base --is-ancestor "$RELEASE_SHA" "origin/${RELEASE_BRANCH}" \
   || die "${RELEASE_BRANCH} is not in sync with origin after landing the bump"
 
 step "Publishing GitHub release"
+# The file name a downloader ends up with: minisign.pub, unless the URL names its own .pub.
+PUB_FILE="minisign.pub"
+case "$MINISIGN_PUB_URL" in
+  *.pub) PUB_FILE="${MINISIGN_PUB_URL##*/}" ;;
+esac
 gh release create "$TAG" \
   "$DMG_PATH" \
   "$SUMS_PATH" \
@@ -603,7 +608,7 @@ Download \`SHA256SUMS\` and \`SHA256SUMS.minisig\` alongside the DMG.
 Public key: ${MINISIGN_PUB_URL}
 
 \`\`\`
-minisign -Vm SHA256SUMS -p ${MINISIGN_PUB_URL##*/}
+minisign -Vm SHA256SUMS -p ${PUB_FILE}
 shasum -a 256 -c SHA256SUMS
 \`\`\`
 EOF
