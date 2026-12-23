@@ -118,6 +118,8 @@ PY
 SCHEME="$(json_get scheme)" || die "osxr.json missing required key: scheme"
 PROJECT="$(json_get project)" || die "osxr.json missing required key: project"
 APP_NAME="$(json_get appName)" || die "osxr.json missing required key: appName"
+# Shown on GitHub only, so it may hold characters a filename can't (appName names the DMG).
+RELEASE_TITLE="$(json_get releaseTitle "$APP_NAME")"
 NOTARY_PROFILE="${NOTARY_PROFILE:-$(json_get notaryProfile osxr-notary)}"
 VERSION_SOURCE="$(json_get versionSource agvtool)"
 RELEASE_BRANCH="$(json_get releaseBranch main)"
@@ -571,7 +573,7 @@ if [ "$LANDED" = false ]; then
     [ "$WAITED" -lt "$PR_WAIT_SECONDS" ] || die "timed out waiting for ${PR_URL} to merge.
        The notarized DMG, SHA256SUMS and signature are in build/. After it merges, create the
        release by hand: gh release create ${TAG} ${DMG_PATH} ${SUMS_PATH} ${SIG_PATH} \\
-         --target \$(git rev-parse origin/${RELEASE_BRANCH}) --title \"${APP_NAME} ${VERSION}\""
+         --target \$(git rev-parse origin/${RELEASE_BRANCH}) --title \"${RELEASE_TITLE} ${VERSION}\""
     sleep 10
     WAITED=$((WAITED + 10))
   done
@@ -591,7 +593,7 @@ gh release create "$TAG" \
   "$SUMS_PATH" \
   "$SIG_PATH" \
   --target "$RELEASE_SHA" \
-  --title "${APP_NAME} ${VERSION}" \
+  --title "${RELEASE_TITLE} ${VERSION}" \
   --notes "$(cat <<EOF
 SHA-256: ${CHECKSUM}
 
@@ -601,7 +603,7 @@ Download \`SHA256SUMS\` and \`SHA256SUMS.minisig\` alongside the DMG.
 Public key: ${MINISIGN_PUB_URL}
 
 \`\`\`
-minisign -Vm SHA256SUMS -p minisign.pub
+minisign -Vm SHA256SUMS -p ${MINISIGN_PUB_URL##*/}
 shasum -a 256 -c SHA256SUMS
 \`\`\`
 EOF
