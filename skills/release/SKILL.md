@@ -33,7 +33,7 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
    # or:
    $T/release.sh 1.2 --apply
    ```
-   Notarizes + staples the app, builds DMG, notarizes + staples the DMG,
+   Notarizes + staples the app, builds and signs the DMG, notarizes + staples the DMG,
    minisign-signs `SHA256SUMS`, commits the version bump (direct push, or a PR it opens and merges when the
    branch is protected), creates the
    GitHub release with DMG + checksums.
@@ -49,6 +49,7 @@ description: Use when shipping a Developer ID signed macOS app to GitHub — bum
 | codesign / hardened runtime checks | yes | yes |
 | Notarize + staple `.app` | no | yes |
 | DMG (Applications alias + optional background) | yes | yes |
+| Sign the DMG (same certificate as the app) | yes | yes |
 | Notarize + staple DMG | no | yes |
 | SHA256SUMS + minisign | no | yes |
 | Commit bump on `release/<tag>`, land it (push, or PR + merge), `gh release create` at the landed commit | no | yes |

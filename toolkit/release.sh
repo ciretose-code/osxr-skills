@@ -453,6 +453,28 @@ hdiutil convert "$STAGING_DMG" -format UDZO -imagekey zlib-level=9 -o "$DMG_PATH
 rm -f "$STAGING_DMG"
 echo "  ${DMG_PATH}"
 
+# Sign the DMG too, before it is notarized (signing changes the file). Identities are picked by
+# hash because a keychain can hold several valid certificates with the same name, which
+# codesign rejects as ambiguous. Prefer the certificate that signed the app.
+step "Signing the DMG"
+DMG_IDENTITIES=$(security find-identity -v -p codesigning \
+  | awk -v team="(${TEAM_ID})" '/Developer ID Application/ && index($0, team) {print $2}')
+[ -n "$DMG_IDENTITIES" ] || die "no 'Developer ID Application' certificate for team ${TEAM_ID} in the keychain"
+CERT_DIR=$(mktemp -d)
+codesign -d --extract-certificates="${CERT_DIR}/cert" "$APP_PATH" 2>/dev/null || true
+APP_IDENTITY=""
+[ -f "${CERT_DIR}/cert0" ] && \
+  APP_IDENTITY=$(shasum -a 1 "${CERT_DIR}/cert0" | awk '{print toupper($1)}')
+rm -rf "$CERT_DIR"
+if [ -n "$APP_IDENTITY" ] && grep -qx "$APP_IDENTITY" <<<"$DMG_IDENTITIES"; then
+  DMG_IDENTITY="$APP_IDENTITY"
+else
+  DMG_IDENTITY=$(head -1 <<<"$DMG_IDENTITIES")
+fi
+codesign --force --sign "$DMG_IDENTITY" --timestamp "$DMG_PATH" || die "could not sign ${DMG_PATH}"
+codesign --verify --strict "$DMG_PATH" || die "the DMG signature does not verify"
+echo "  signed with Developer ID"
+
 if [ "$APPLY" = false ]; then
   echo ""
   echo "✅ Dry run complete — built and signed, nothing notarized or published."
@@ -471,6 +493,7 @@ xcrun stapler staple "$DMG_PATH"
 xcrun stapler validate "$DMG_PATH"
 
 spctl --assess --type execute --verbose=2 "$APP_PATH" 2>&1 | tail -2
+spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH" 2>&1 | tail -2
 
 # ── 10. Minisign ───────────────────────────────────────────────────────────────
 [ -n "$MINISIGN_PUB_URL" ] || die "osxr.json missing minisignPublicKeyURL.
