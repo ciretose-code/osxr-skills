@@ -118,8 +118,13 @@ PY
 SCHEME="$(json_get scheme)" || die "osxr.json missing required key: scheme"
 PROJECT="$(json_get project)" || die "osxr.json missing required key: project"
 APP_NAME="$(json_get appName)" || die "osxr.json missing required key: appName"
-# Shown on GitHub only, so it may hold characters a filename can't (appName names the DMG).
+# Shown on GitHub only, so it may hold characters a filename can't.
 RELEASE_TITLE="$(json_get releaseTitle "$APP_NAME")"
+# DMG file name without the version or extension.
+DMG_SAFE_NAME="$(json_get dmgName "${APP_NAME// /-}")"
+case "$DMG_SAFE_NAME" in
+  ""|*/*) die "DMG name '${DMG_SAFE_NAME}' must not be empty or contain '/' (set dmgName in osxr.json)" ;;
+esac
 NOTARY_PROFILE="${NOTARY_PROFILE:-$(json_get notaryProfile osxr-notary)}"
 VERSION_SOURCE="$(json_get versionSource agvtool)"
 RELEASE_BRANCH="$(json_get releaseBranch main)"
@@ -300,7 +305,6 @@ BUMP_PENDING=true
 TAG="v${VERSION}.${BUILD}"
 git rev-parse "$TAG" >/dev/null 2>&1 && die "tag ${TAG} already exists"
 
-DMG_SAFE_NAME="${APP_NAME// /-}"
 DMG_PATH="build/${DMG_SAFE_NAME}-${VERSION}.dmg"
 mkdir -p build
 

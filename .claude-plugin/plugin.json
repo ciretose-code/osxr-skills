@@ -1,6 +1,6 @@
 {
   "name": "osxr",
-  "version": "0.1.4",
+  "version": "1.0.0",
   "description": "Developer ID + notarize + GitHub release skills for open-source macOS apps — backed by one shared release toolkit.",
   "author": { "name": "ciretose" },
   "license": "MIT",
