@@ -1,5 +1,7 @@
 # osxr-skills
 
+[![License](https://img.shields.io/github/license/ciretose-code/osxr-skills)](LICENSE)
+
 Claude Code / Cursor skills for **Developer ID** signing, notarization, and
 **GitHub** releases of open-source macOS apps — backed by one shared toolkit.
 
