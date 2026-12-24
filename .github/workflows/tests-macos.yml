@@ -1,0 +1,28 @@
+name: Tests (macOS)
+
+# Separate from tests.yml so the README badge doesn't depend on a macOS runner. GitHub can fail
+# to find one and cancel the job, which fails the whole run even with continue-on-error.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Uses the Mac's own bash 3.2, sed and PlistBuddy, as a real release does.
+    name: Tests (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run tests
+        run: python3 -m unittest discover -s tests -v

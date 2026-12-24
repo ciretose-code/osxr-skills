@@ -1,3 +1,4 @@
+# The same tests run on a Mac in tests-macos.yml.
 name: Tests
 
 on:
@@ -14,16 +15,9 @@ concurrency:
 
 jobs:
   test:
-    name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # macOS runners can queue until GitHub cancels the job, so that one is advisory. It is the
-    # one that uses the Mac's own bash 3.2, sed and PlistBuddy.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    name: Tests (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
         with:
