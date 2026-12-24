@@ -271,17 +271,19 @@ class ConfigTests(ReleaseTestCase):
                 self.assertEqual(self.built(), [])
                 self.configure(**{key: old})
 
-    @unittest.expectedFailure  # Known gap: only checked after both notarizations.
     def test_invalid_release_via_stops_before_building(self):
         self.configure(releaseVia="email")
         self.assertStopped(self.release("--apply"), "releaseVia must be")
         self.assertEqual(self.built(), [])
 
-    @unittest.expectedFailure  # Known gap: only checked after both notarizations.
     def test_missing_public_key_url_stops_before_building(self):
         self.configure(minisignPublicKeyURL=None)
         self.assertStopped(self.release("--apply"), "missing minisignPublicKeyURL")
         self.assertEqual(self.built(), [])
+
+    def test_dry_run_does_not_need_the_public_key_url(self):
+        self.configure(minisignPublicKeyURL=None)
+        self.assertSucceeded(self.release())
 
     def test_notary_profile(self):
         self.configure(notaryProfile="from-config")
@@ -355,7 +357,6 @@ class FailureTests(ReleaseTestCase):
     def test_canceled_minisign_password(self):
         self.assertFailsCleanly("password-cancel", "password prompt cancelled")
 
-    @unittest.expectedFailure  # Known gap: this check runs before the bump is tracked for undo.
     def test_generated_plist_mismatch(self):
         self.assertFailsCleanly("stale-plist", "Info.plist says build 5, expected 6")
 

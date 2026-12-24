@@ -131,6 +131,9 @@ DMG_SAFE_NAME="$(json_get dmgName "${APP_NAME// /-}")"
 case "$DMG_SAFE_NAME" in
   ""|*/*) die "DMG name '${DMG_SAFE_NAME}' must not be empty or contain '/' (set dmgName in osxr.json)" ;;
 esac
+# How the version bump reaches RELEASE_BRANCH (see step 11).
+RELEASE_VIA="$(json_get releaseVia auto)"
+case "$RELEASE_VIA" in auto|pr|push) ;; *) die "releaseVia must be auto, pr or push (got '${RELEASE_VIA}')" ;; esac
 NOTARY_PROFILE="${NOTARY_PROFILE:-$(json_get notaryProfile osxr-notary)}"
 VERSION_SOURCE="$(json_get versionSource agvtool)"
 RELEASE_BRANCH="$(json_get releaseBranch main)"
@@ -169,12 +172,21 @@ cleanup() {
 # every file changed after the bump step belongs to it (including generated ones).
 BUMP_PENDING=false
 BUMPED_FILES=()
+list_bumped_files() {
+  local changed
+  while IFS= read -r changed; do
+    BUMPED_FILES+=("$changed")
+  done < <(git diff --name-only)
+}
 revert_bump() {
   [ "$BUMP_PENDING" = true ] || return 0
   BUMP_PENDING=false
-  if [ "${#BUMPED_FILES[@]}" -gt 0 ]; then
-    git checkout -q -- "${BUMPED_FILES[@]}" 2>/dev/null || true
+  # The run can stop partway through the bump, before the list is complete.
+  if [ "${#BUMPED_FILES[@]}" -eq 0 ]; then
+    list_bumped_files
   fi
+  [ "${#BUMPED_FILES[@]}" -gt 0 ] || return 0
+  git checkout -q -- "${BUMPED_FILES[@]}" 2>/dev/null || true
   if [ "$VERSION_SOURCE" = "xcodegen" ]; then
     xcodegen generate >/dev/null 2>&1 || true
   fi
@@ -198,6 +210,11 @@ done
 [ -f "$MINISIGN_SECRET_KEY" ] || die "minisign secret key not found: ${MINISIGN_SECRET_KEY}
        Generate your own with minisign -G (see /osxr:setup). Default path:
        ~/.config/osxr/minisign.key"
+
+if [ "$APPLY" = true ]; then
+  [ -n "$MINISIGN_PUB_URL" ] || die "osxr.json missing minisignPublicKeyURL.
+       Publish your minisign.pub over HTTPS and set the URL (see /osxr:setup)."
+fi
 
 [ -f "$PROJECT" ] || [ -d "$PROJECT" ] || die "project not found: ${PROJECT}"
 
@@ -239,6 +256,7 @@ echo "  mode: $([ "$APPLY" = true ] && echo apply || echo dry-run)"
 step "Version (${VERSION_SOURCE})"
 
 COMMIT_PATHS=()
+BUMP_PENDING=true   # from here on, any exit undoes the bump
 case "$VERSION_SOURCE" in
   agvtool)
     VERSION=$(xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showBuildSettings 2>/dev/null \
@@ -303,10 +321,7 @@ while IFS= read -r extra; do
   [ -n "$extra" ] && COMMIT_PATHS+=("$extra")
 done < <(json_get commitPaths "" 2>/dev/null || true)
 
-while IFS= read -r changed; do
-  BUMPED_FILES+=("$changed")
-done < <(git diff --name-only)
-BUMP_PENDING=true
+list_bumped_files
 
 TAG="v${VERSION}.${BUILD}"
 git rev-parse "$TAG" >/dev/null 2>&1 && die "tag ${TAG} already exists"
@@ -509,9 +524,6 @@ spctl --assess --type execute --verbose=2 "$APP_PATH" 2>&1 | tail -2
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH" 2>&1 | tail -2
 
 # ── 10. Minisign ───────────────────────────────────────────────────────────────
-[ -n "$MINISIGN_PUB_URL" ] || die "osxr.json missing minisignPublicKeyURL.
-       Publish your minisign.pub over HTTPS and set the URL (see /osxr:setup)."
-
 step "Signing SHA256SUMS with minisign"
 SUMS_PATH="build/SHA256SUMS"
 (
@@ -553,8 +565,6 @@ echo "  ${SUMS_PATH} + ${SIG_PATH}"
 #   releaseVia (osxr.json): auto (default) = try a push, fall back to a PR if it is rejected
 #                           pr   = always use a PR
 #                           push = push only; fail if the branch is protected
-RELEASE_VIA="$(json_get releaseVia auto)"
-case "$RELEASE_VIA" in auto|pr|push) ;; *) die "releaseVia must be auto, pr or push (got '${RELEASE_VIA}')" ;; esac
 PR_WAIT_SECONDS="${OSXR_PR_WAIT_SECONDS:-1800}"
 
 step "Committing ${TAG}"

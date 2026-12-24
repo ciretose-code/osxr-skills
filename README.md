@@ -72,5 +72,3 @@ The tests run the real `release.sh` in throwaway git repositories. Stand-ins rep
 that builds, signs, notarizes or publishes (`tests/fake_tools.py`), so they need no certificate or
 key and can't publish anything. They don't prove that Apple accepts the result: do a dry run on a
 real app before releasing a change to the script.
-
-Tests marked `expectedFailure` record known gaps. When you fix one, remove the marker.
