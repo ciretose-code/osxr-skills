@@ -219,6 +219,7 @@ Optional:
 | Key | When |
 |---|---|
 | `releaseTitle` | GitHub release name (without version) when it differs from `appName`, e.g. it contains `/` |
+| `dmgName` | DMG file name (without version or `.dmg`) when it differs from `appName` with dashes for spaces, e.g. to keep an existing download name |
 | `dmgBackground` | Path to PNG (default tries `Assets/DMGBackground.png`) |
 | `runTests` | `true` if the suite must pass before shipping |
 | `infoPlist` | Required for `plist`; recommended verify path for `xcodegen` |
