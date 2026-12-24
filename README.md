@@ -1,5 +1,8 @@
 # osxr-skills
 
+[![Tests](https://github.com/ciretose-code/osxr-skills/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ciretose-code/osxr-skills/actions/workflows/tests.yml)
+[![License](https://img.shields.io/github/license/ciretose-code/osxr-skills)](LICENSE)
+
 Claude Code / Cursor skills for **Developer ID** signing, notarization, and
 **GitHub** releases of open-source macOS apps — backed by one shared toolkit.
 
@@ -58,3 +61,14 @@ $T/release.sh 1.2 --apply
 
 Copy `toolkit/osxr.example.json` → `osxr.json` at the project root. Commit it.
 See `/osxr:setup` for every field and prerequisite.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+The tests run the real `release.sh` in throwaway git repositories. Stand-ins replace every tool
+that builds, signs, notarizes or publishes (`tests/fake_tools.py`), so they need no certificate or
+key and can't publish anything. They don't prove that Apple accepts the result: do a dry run on a
+real app before releasing a change to the script.
