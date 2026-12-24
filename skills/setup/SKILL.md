@@ -219,6 +219,7 @@ Optional:
 | Key | When |
 |---|---|
 | `releaseTitle` | GitHub release name (without version) when it differs from `appName`, e.g. it contains `/` |
+| `releaseTitleVersion` | `"tag"` to end the GitHub release name with the full tag (`My App v1.2.34`) instead of the version (`My App 1.2`, the default) |
 | `dmgName` | DMG file name (without version or `.dmg`) when it differs from `appName` with dashes for spaces, e.g. to keep an existing download name |
 | `dmgBackground` | Path to PNG (default tries `Assets/DMGBackground.png`) |
 | `runTests` | `true` if the suite must pass before shipping |
