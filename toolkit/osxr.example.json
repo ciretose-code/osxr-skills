@@ -13,6 +13,7 @@
   "_comments": {
     "versionSource": "agvtool | plist | xcodegen",
     "releaseTitle": "Optional GitHub release name, without the version. Default: appName. Use it when the name has characters a filename can't.",
+    "releaseTitleVersion": "version (default, e.g. 1.2) | tag (e.g. v1.2.34). What follows the name in the GitHub release title.",
     "dmgName": "Optional DMG file name, without the version or .dmg. Default: appName with spaces as dashes.",
     "infoPlist": "Required when versionSource is plist (and recommended for xcodegen verify).",
     "projectYml": "Required when versionSource is xcodegen (default: project.yml).",

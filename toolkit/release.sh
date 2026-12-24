@@ -120,6 +120,12 @@ PROJECT="$(json_get project)" || die "osxr.json missing required key: project"
 APP_NAME="$(json_get appName)" || die "osxr.json missing required key: appName"
 # Shown on GitHub only, so it may hold characters a filename can't.
 RELEASE_TITLE="$(json_get releaseTitle "$APP_NAME")"
+# What follows the name in the release title: version (1.2) or tag (v1.2.34).
+RELEASE_TITLE_VERSION="$(json_get releaseTitleVersion version)"
+case "$RELEASE_TITLE_VERSION" in
+  version|tag) ;;
+  *) die "releaseTitleVersion must be version or tag (got '${RELEASE_TITLE_VERSION}')" ;;
+esac
 # DMG file name without the version or extension.
 DMG_SAFE_NAME="$(json_get dmgName "${APP_NAME// /-}")"
 case "$DMG_SAFE_NAME" in
@@ -308,7 +314,14 @@ git rev-parse "$TAG" >/dev/null 2>&1 && die "tag ${TAG} already exists"
 DMG_PATH="build/${DMG_SAFE_NAME}-${VERSION}.dmg"
 mkdir -p build
 
+if [ "$RELEASE_TITLE_VERSION" = "tag" ]; then
+  RELEASE_NAME="${RELEASE_TITLE} ${TAG}"
+else
+  RELEASE_NAME="${RELEASE_TITLE} ${VERSION}"
+fi
+
 echo "  ${APP_NAME} ${VERSION} (build ${BUILD}) → ${TAG}"
+echo "  release title: ${RELEASE_NAME}"
 
 # ── 3. Tests (optional) ────────────────────────────────────────────────────────
 if [ "$RUN_TESTS" = "true" ]; then
@@ -600,7 +613,7 @@ if [ "$LANDED" = false ]; then
     [ "$WAITED" -lt "$PR_WAIT_SECONDS" ] || die "timed out waiting for ${PR_URL} to merge.
        The notarized DMG, SHA256SUMS and signature are in build/. After it merges, create the
        release by hand: gh release create ${TAG} ${DMG_PATH} ${SUMS_PATH} ${SIG_PATH} \\
-         --target \$(git rev-parse origin/${RELEASE_BRANCH}) --title \"${RELEASE_TITLE} ${VERSION}\""
+         --target \$(git rev-parse origin/${RELEASE_BRANCH}) --title \"${RELEASE_NAME}\""
     sleep 10
     WAITED=$((WAITED + 10))
   done
@@ -625,7 +638,7 @@ gh release create "$TAG" \
   "$SUMS_PATH" \
   "$SIG_PATH" \
   --target "$RELEASE_SHA" \
-  --title "${RELEASE_TITLE} ${VERSION}" \
+  --title "${RELEASE_NAME}" \
   --notes "$(cat <<EOF
 SHA-256: ${CHECKSUM}
 
