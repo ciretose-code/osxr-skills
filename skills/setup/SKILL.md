@@ -132,6 +132,19 @@ chmod 644 minisign.pub
 - **`minisign.pub`** — safe to publish. Host it at a stable HTTPS URL you control
   (personal site, GitHub raw URL, etc.).
 
+**Optional: save the key password in the keychain**, so a release can sign without
+showing a dialog. The user runs this in Terminal and types the password there (never
+in chat):
+
+```sh
+security add-generic-password -a "$USER" -s osxr-minisign -w
+```
+
+Any program running as that user can then read the password while the keychain is
+unlocked, and the key file is on the same Mac. Add `-T ""` before `-w` to have macOS
+ask for permission on each read. Without a saved password, `release.sh` shows its
+dialog. Remove it with `security delete-generic-password -s osxr-minisign`.
+
 **Publish the public key**, then put that URL in every app's `osxr.json`:
 
 ```json

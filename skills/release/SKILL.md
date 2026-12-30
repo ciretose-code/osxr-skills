@@ -80,7 +80,7 @@ release is then created against the merge commit's full SHA.
 - `NOTARY_PROFILE` — keychain profile name
 - `MINISIGN_SECRET_KEY` — default `~/.config/osxr/minisign.key` (or `osxr.json` → `minisignSecretKey`)
 - `minisignPublicKeyURL` in `osxr.json` — required for `--apply` (your published `.pub`)
-- `OSXR_PASSWORD_PROMPT` — `gui` (default) asks for the minisign key password in a macOS dialog and pipes it to minisign, so it works without a terminal; `terminal` lets minisign prompt on the tty
+- `OSXR_PASSWORD_PROMPT` — `gui` (default) uses the minisign key password saved in the keychain as `osxr-minisign` (osxr:setup step 4), or asks for it in a macOS dialog if there is none or it does not work, and pipes it to minisign, so it works without a terminal; `terminal` skips the keychain and lets minisign prompt on the tty
 - `OSXR_CONFIG` — path to `osxr.json` if not walking up from cwd
 - `OSXR_PR_WAIT_SECONDS` — how long to wait for the bump PR to merge (default 1800)
 

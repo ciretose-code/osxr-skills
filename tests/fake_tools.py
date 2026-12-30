@@ -93,7 +93,14 @@ def xcodegen(args):
 
 
 def security(args):
-    if "certificate" not in FAIL:
+    if args[0] == "find-generic-password":
+        saved = os.environ.get("FAKE_KEYCHAIN")
+        if saved is None or after(args, "-s") != "osxr-minisign":
+            print("security: The specified item could not be found in the keychain.",
+                  file=sys.stderr)
+            sys.exit(44)
+        print(saved)
+    elif "certificate" not in FAIL:
         print(f'  1) {"A" * 40} "Developer ID Application: Example ({TEAM})"')
 
 
