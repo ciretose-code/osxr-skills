@@ -53,6 +53,7 @@ $T/release.sh 1.2 --apply
 | Notary API `.p8` | `~/.config/osxr/AuthKey_<KEY_ID>.p8` |
 | Notary profile | keychain, e.g. `osxr-notary` |
 | minisign secret | `~/.config/osxr/minisign.key` (you generate this) |
+| minisign key password | optional: login keychain, `security add-generic-password -a "$USER" -s osxr-minisign -w` (otherwise a dialog asks; see `/osxr:setup` step 4 for the trade-off) |
 | minisign public | host `minisign.pub` at a URL; set `minisignPublicKeyURL` in `osxr.json` |
 | Team ID | gitignored local xcconfig in each app |
 | GitHub | `gh auth` |

@@ -93,7 +93,14 @@ def xcodegen(args):
 
 
 def security(args):
-    if "certificate" not in FAIL:
+    if args[0] == "find-generic-password":
+        saved = os.environ.get("FAKE_KEYCHAIN")
+        if saved is None or after(args, "-s") != "osxr-minisign":
+            print("security: The specified item could not be found in the keychain.",
+                  file=sys.stderr)
+            sys.exit(44)
+        print(saved)
+    elif "certificate" not in FAIL:
         print(f'  1) {"A" * 40} "Developer ID Application: Example ({TEAM})"')
 
 
@@ -127,7 +134,9 @@ def osascript(args):
 def minisign(args):
     if sys.stdin.read().strip() != "secret" or "password" in FAIL:
         fail("Wrong password for that key")
-    Path(after(args, "-Sm") + ".minisig").write_text("signature")
+    if "signature" not in FAIL:  # the key's type decides the extension
+        extension = os.environ.get("FAKE_SIGNATURE", "minisig2")
+        Path(f"{after(args, '-Sm')}.{extension}").write_text("signature")
 
 
 def ditto(args):

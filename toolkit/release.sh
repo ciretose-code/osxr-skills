@@ -32,7 +32,8 @@ Options:
 Environment overrides:
   NOTARY_PROFILE       Keychain profile (default: osxr.json notaryProfile)
   MINISIGN_SECRET_KEY  Path to minisign secret (default: ~/.config/osxr/minisign.key)
-  OSXR_PASSWORD_PROMPT gui (default, macOS dialog) | terminal (minisign prompts on the tty)
+  OSXR_PASSWORD_PROMPT gui (default: the password saved in the keychain as osxr-minisign,
+                       else a macOS dialog) | terminal (minisign prompts on the tty)
   OSXR_CONFIG          Path to osxr.json (skip walk-up from cwd)
   OSXR_PR_WAIT_SECONDS How long to wait for the bump PR to merge (default 1800)
 
@@ -537,9 +538,17 @@ minisign_sign() {
     minisign -Sm "$SUMS_PATH" -s "$MINISIGN_SECRET_KEY" -t "$trusted"
     return
   fi
-  # Default: ask in a native dialog (hidden input) and feed minisign over stdin, so signing
-  # works with or without a terminal (e.g. when run from an agent shell).
+  # Default: use the password saved in the keychain, if there is one (see /osxr:setup).
   local attempt pw
+  if pw="$(security find-generic-password -s osxr-minisign -w 2>/dev/null)"; then
+    if printf '%s\n' "$pw" | minisign -Sm "$SUMS_PATH" -s "$MINISIGN_SECRET_KEY" -t "$trusted"; then
+      pw=""
+      return 0
+    fi
+    echo "  the password saved in the keychain did not work — asking for it" >&2
+  fi
+  # Otherwise ask in a native dialog (hidden input) and feed minisign over stdin, so signing
+  # works with or without a terminal (e.g. when run from an agent shell).
   for attempt in 1 2 3; do
     pw="$(osascript -e 'text returned of (display dialog "Minisign key password for the release signature:" default answer "" with hidden answer with title "osxr release" with icon note buttons {"Cancel", "Sign"} default button "Sign")' 2>/dev/null)" \
       || die "minisign password prompt cancelled"
@@ -552,9 +561,18 @@ minisign_sign() {
   done
   die "minisign signing failed after 3 attempts"
 }
-rm -f "${SUMS_PATH}.minisig"
+# The key's type decides the file name: .minisig2 for the current default, .minisig for Ed25519.
+rm -f "${SUMS_PATH}.minisig2" "${SUMS_PATH}.minisig"
 minisign_sign
-SIG_PATH="${SUMS_PATH}.minisig"
+VERIFY_NEEDS=""
+if [ -f "${SUMS_PATH}.minisig2" ]; then
+  SIG_PATH="${SUMS_PATH}.minisig2"
+  VERIFY_NEEDS=" (needs minisign 2 or later)"
+elif [ -f "${SUMS_PATH}.minisig" ]; then
+  SIG_PATH="${SUMS_PATH}.minisig"
+else
+  die "minisign did not write a signature for ${SUMS_PATH}"
+fi
 CHECKSUM=$(awk '{print $1}' "$SUMS_PATH")
 echo "  ${SUMS_PATH} + ${SIG_PATH}"
 
@@ -654,7 +672,7 @@ SHA-256: ${CHECKSUM}
 
 ### Verify checksums
 
-Download \`SHA256SUMS\` and \`SHA256SUMS.minisig\` alongside the DMG.
+Download \`SHA256SUMS\` and \`$(basename "$SIG_PATH")\` alongside the DMG${VERIFY_NEEDS}.
 Public key: ${MINISIGN_PUB_URL}
 
 \`\`\`

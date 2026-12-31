@@ -357,8 +357,52 @@ class FailureTests(ReleaseTestCase):
     def test_canceled_minisign_password(self):
         self.assertFailsCleanly("password-cancel", "password prompt cancelled")
 
+    def test_missing_signature(self):
+        self.assertFailsCleanly("signature", "minisign did not write a signature")
+
+    def test_wrong_keychain_password_and_canceled_dialog(self):
+        self.assertStopped(self.release("--apply", fail="password-cancel", FAKE_KEYCHAIN="old"),
+                           "password prompt cancelled")
+        self.assertEqual(len(self.calls("minisign")), 1)
+        self.assertNothingPublished()
+        self.assertTreeUntouched()
+
     def test_generated_plist_mismatch(self):
         self.assertFailsCleanly("stale-plist", "Info.plist says build 5, expected 6")
+
+
+class KeychainPasswordTests(ReleaseTestCase):
+    """The minisign password can come from the keychain instead of the dialog."""
+
+    def dialogs(self):
+        return self.calls("osascript", "-e")
+
+    def test_saved_password_signs_without_a_dialog(self):
+        self.assertSucceeded(self.release("--apply", FAKE_KEYCHAIN="secret"))
+        self.assertEqual(self.dialogs(), [])
+        self.assertEqual(len(self.calls("minisign")), 1)
+        self.published()
+
+    def test_no_saved_password_shows_the_dialog(self):
+        self.assertSucceeded(self.release("--apply"))
+        self.assertEqual(len(self.dialogs()), 1)
+        self.assertNotIn("could not be found in the keychain", self.output)
+
+    def test_wrong_saved_password_falls_back_to_the_dialog(self):
+        self.assertSucceeded(self.release("--apply", FAKE_KEYCHAIN="old"))
+        self.assertIn("password saved in the keychain did not work", self.output)
+        self.assertEqual(len(self.dialogs()), 1)
+        self.assertEqual(len(self.calls("minisign")), 2)
+
+    def test_saved_password_is_never_shown_or_passed_as_an_argument(self):
+        self.assertSucceeded(self.release("--apply", FAKE_KEYCHAIN="secret"))
+        self.assertEqual(self.dialogs(), [])
+        self.assertNotIn("secret", self.output)
+        self.assertFalse([c for c in self.calls() if "secret" in c])
+
+    def test_dry_run_does_not_read_the_keychain(self):
+        self.assertSucceeded(self.release(FAKE_KEYCHAIN="secret"))
+        self.assertEqual(self.calls("security", "find-generic-password"), [])
 
 
 class VersionTests(ReleaseTestCase):
@@ -478,13 +522,24 @@ class PublishTests(ReleaseTestCase):
         self.assertSucceeded(self.release("--apply"))
         release = self.published()
         self.assertEqual(release["files"], ["build/My-App-1.0.dmg", "build/SHA256SUMS",
-                                            "build/SHA256SUMS.minisig"])
+                                            "build/SHA256SUMS.minisig2"])
         digest = hashlib.sha256((self.project / release["files"][0]).read_bytes()).hexdigest()
         self.assertEqual((self.project / "build/SHA256SUMS").read_text().split(),
                          [digest, "My-App-1.0.dmg"])
         self.assertIn(digest, release["--notes"])
         self.assertIn("https://example.com/keys/example.pub", release["--notes"])
         self.assertIn("-p example.pub", release["--notes"])
+        self.assertIn("`SHA256SUMS.minisig2`", release["--notes"])
+        self.assertIn("minisign 2", release["--notes"])
+
+    def test_ed25519_key_still_works(self):
+        (self.project / "build").mkdir()
+        self.write("build/SHA256SUMS.minisig2", "left over from another key")
+        self.assertSucceeded(self.release("--apply", FAKE_SIGNATURE="minisig"))
+        release = self.published()
+        self.assertEqual(release["files"][2], "build/SHA256SUMS.minisig")
+        self.assertIn("`SHA256SUMS.minisig`", release["--notes"])
+        self.assertNotIn("minisign 2", release["--notes"])
 
     def test_titles(self):
         for settings, title in (
