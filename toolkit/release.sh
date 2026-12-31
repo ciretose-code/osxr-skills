@@ -561,9 +561,18 @@ minisign_sign() {
   done
   die "minisign signing failed after 3 attempts"
 }
-rm -f "${SUMS_PATH}.minisig"
+# The key's type decides the file name: .minisig2 for the current default, .minisig for Ed25519.
+rm -f "${SUMS_PATH}.minisig2" "${SUMS_PATH}.minisig"
 minisign_sign
-SIG_PATH="${SUMS_PATH}.minisig"
+VERIFY_NEEDS=""
+if [ -f "${SUMS_PATH}.minisig2" ]; then
+  SIG_PATH="${SUMS_PATH}.minisig2"
+  VERIFY_NEEDS=" (needs minisign 2 or later)"
+elif [ -f "${SUMS_PATH}.minisig" ]; then
+  SIG_PATH="${SUMS_PATH}.minisig"
+else
+  die "minisign did not write a signature for ${SUMS_PATH}"
+fi
 CHECKSUM=$(awk '{print $1}' "$SUMS_PATH")
 echo "  ${SUMS_PATH} + ${SIG_PATH}"
 
@@ -663,7 +672,7 @@ SHA-256: ${CHECKSUM}
 
 ### Verify checksums
 
-Download \`SHA256SUMS\` and \`SHA256SUMS.minisig\` alongside the DMG.
+Download \`SHA256SUMS\` and \`$(basename "$SIG_PATH")\` alongside the DMG${VERIFY_NEEDS}.
 Public key: ${MINISIGN_PUB_URL}
 
 \`\`\`

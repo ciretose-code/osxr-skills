@@ -357,6 +357,9 @@ class FailureTests(ReleaseTestCase):
     def test_canceled_minisign_password(self):
         self.assertFailsCleanly("password-cancel", "password prompt cancelled")
 
+    def test_missing_signature(self):
+        self.assertFailsCleanly("signature", "minisign did not write a signature")
+
     def test_wrong_keychain_password_and_canceled_dialog(self):
         self.assertStopped(self.release("--apply", fail="password-cancel", FAKE_KEYCHAIN="old"),
                            "password prompt cancelled")
@@ -519,13 +522,24 @@ class PublishTests(ReleaseTestCase):
         self.assertSucceeded(self.release("--apply"))
         release = self.published()
         self.assertEqual(release["files"], ["build/My-App-1.0.dmg", "build/SHA256SUMS",
-                                            "build/SHA256SUMS.minisig"])
+                                            "build/SHA256SUMS.minisig2"])
         digest = hashlib.sha256((self.project / release["files"][0]).read_bytes()).hexdigest()
         self.assertEqual((self.project / "build/SHA256SUMS").read_text().split(),
                          [digest, "My-App-1.0.dmg"])
         self.assertIn(digest, release["--notes"])
         self.assertIn("https://example.com/keys/example.pub", release["--notes"])
         self.assertIn("-p example.pub", release["--notes"])
+        self.assertIn("`SHA256SUMS.minisig2`", release["--notes"])
+        self.assertIn("minisign 2", release["--notes"])
+
+    def test_ed25519_key_still_works(self):
+        (self.project / "build").mkdir()
+        self.write("build/SHA256SUMS.minisig2", "left over from another key")
+        self.assertSucceeded(self.release("--apply", FAKE_SIGNATURE="minisig"))
+        release = self.published()
+        self.assertEqual(release["files"][2], "build/SHA256SUMS.minisig")
+        self.assertIn("`SHA256SUMS.minisig`", release["--notes"])
+        self.assertNotIn("minisign 2", release["--notes"])
 
     def test_titles(self):
         for settings, title in (

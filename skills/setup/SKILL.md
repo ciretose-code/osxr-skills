@@ -109,7 +109,7 @@ profile names still work if you keep them in config.
 
 ### 4. Minisign keypair (release checksum signing)
 
-Each release attaches `SHA256SUMS` + `SHA256SUMS.minisig` so downloaders (and
+Each release attaches `SHA256SUMS` + its signature so downloaders (and
 apps like Hash/Check) can verify the DMG. You need **your own** keypair — never
 reuse someone else's secret key, and never put a vendor-specific key name in the
 toolkit.
@@ -125,6 +125,12 @@ minisign -G -p minisign.pub -s minisign.key
 chmod 600 minisign.key
 chmod 644 minisign.pub
 ```
+
+minisign 2 creates an SLH-DSA key by default, and its signatures end in `.minisig2`.
+Verifying them takes minisign 2 or later. Existing Ed25519 keys keep working and still
+produce `.minisig`; `release.sh` handles both. Before replacing a published key, check
+that any app that verifies your releases supports the new type, and keep the old public
+key available for older releases.
 
 - **`minisign.key`** — stays on this machine only (`~/.config/osxr/`, mode `600`).
   Override path with `MINISIGN_SECRET_KEY` or `osxr.json` → `minisignSecretKey`
@@ -155,7 +161,8 @@ Release notes will tell downloaders to verify with that URL.
 
 **What users do to verify** (document in the app README if you want):
 
-1. Download the DMG, `SHA256SUMS`, and `SHA256SUMS.minisig` from the GitHub release.
+1. Download the DMG, `SHA256SUMS`, and `SHA256SUMS.minisig2` (or `.minisig` for an
+   Ed25519 key) from the GitHub release.
 2. Fetch your published `.pub`.
 3. Either:
    - Open them in **Hash/Check** (or similar), or

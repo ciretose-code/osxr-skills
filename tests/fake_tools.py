@@ -134,7 +134,9 @@ def osascript(args):
 def minisign(args):
     if sys.stdin.read().strip() != "secret" or "password" in FAIL:
         fail("Wrong password for that key")
-    Path(after(args, "-Sm") + ".minisig").write_text("signature")
+    if "signature" not in FAIL:  # the key's type decides the extension
+        extension = os.environ.get("FAKE_SIGNATURE", "minisig2")
+        Path(f"{after(args, '-Sm')}.{extension}").write_text("signature")
 
 
 def ditto(args):
