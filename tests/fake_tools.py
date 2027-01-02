@@ -30,7 +30,7 @@ def fail(message):
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", ORIGIN, *args], check=True, text=True,
+    return subprocess.run(["git", "-C", ORIGIN, *args], check=True, text=True, input="",
                           stdout=subprocess.PIPE).stdout.strip()
 
 
@@ -50,10 +50,14 @@ def xcodebuild(args):
         app = Path(after(args, "-exportPath")) / "App.app" / "Contents"
         app.mkdir(parents=True)
         (app / "binary").write_text("app")
+        if "export-late" in FAIL:  # fails after writing the app
+            fail("error: export failed")
     elif "archive" in args:
         if "archive" in FAIL:
             fail("error: archive failed")
         Path(after(args, "-archivePath")).mkdir(parents=True)
+        if "archive-late" in FAIL:  # fails after creating the archive
+            fail("/tmp/App.swift:1:1: error: script phase failed")
     elif "test" in args and "tests" in FAIL:
         fail("** TEST FAILED **")
 
@@ -72,8 +76,11 @@ def xcrun(args):
         agvtool(args[1:])
     elif args[:2] == ["notarytool", "history"] and "profile" in FAIL:
         fail("no such profile")
-    elif args[:2] == ["notarytool", "submit"] and "notarize" in FAIL:
-        fail("status: Invalid")
+    elif args[:2] == ["notarytool", "submit"]:
+        if "notarize" in FAIL:
+            fail("status: Invalid")
+        if "main-moves" in FAIL and args[2].endswith(".dmg"):
+            land_other_commit()
 
 
 def xcodegen(args):
@@ -131,7 +138,17 @@ def osascript(args):
         sys.stdin.read()
 
 
+def curl(args):
+    if "key-url" in FAIL:
+        fail("curl: (22) The requested URL returned error: 404")
+    Path(after(args, "-o")).write_text("other key" if "other-key" in FAIL else "public key")
+
+
 def minisign(args):
+    if "-Vm" in args:
+        if Path(after(args, "-p")).read_text() != "public key":
+            fail("Signature key id does not match the public key")
+        return
     if sys.stdin.read().strip() != "secret" or "password" in FAIL:
         fail("Wrong password for that key")
     if "signature" not in FAIL:  # the key's type decides the extension
@@ -166,13 +183,32 @@ def plistbuddy(args):
         path.write_bytes(plistlib.dumps(plist))
 
 
-def merge_pull_request(pr):
-    """Merge in the origin itself, which skips its hooks just as GitHub's merge would."""
-    main, head = git("rev-parse", "main"), git("rev-parse", pr["head"])
+def commit_to_main(tree, *parents):
+    """Commit in the origin itself, which skips its hooks just as GitHub's merge would."""
     commit = git("-c", "user.name=GitHub", "-c", "user.email=github@example.invalid",
-                 "commit-tree", f"{head}^{{tree}}", "-p", main, "-p", head, "-m", "Merge")
+                 "commit-tree", tree, *(a for p in parents for a in ("-p", p)), "-m", "On GitHub")
     git("update-ref", "refs/heads/main", commit)
+    return commit
+
+
+def land_other_commit():
+    """Someone else's change, adding one file to main."""
+    blob = git("hash-object", "-w", "--stdin")
+    entries = git("ls-tree", "main") + f"\n100644 blob {blob}\tother.txt\n"
+    tree = subprocess.run(["git", "-C", ORIGIN, "mktree"], input=entries, check=True, text=True,
+                          stdout=subprocess.PIPE).stdout.strip()
+    commit_to_main(tree, git("rev-parse", "main"))
+
+
+def merge_pull_request(pr, squash=False):
+    if "main-moves-before-merge" in FAIL:
+        land_other_commit()
+    main, head = git("rev-parse", "main"), git("rev-parse", pr["head"])
+    tree = git("merge-tree", "--write-tree", main, head)
+    pr["merge_commit"] = commit_to_main(tree, main, *([] if squash else [head]))
     pr["state"] = "MERGED"
+    if "main-moves-after-merge" in FAIL:
+        land_other_commit()
 
 
 def gh(args):
@@ -188,7 +224,13 @@ def gh(args):
         elif "no-merge-commits" in FAIL and "--merge" in args:
             fail("merge commits are not allowed")
         else:
-            merge_pull_request(pr)
+            merge_pull_request(pr, squash="--squash" in args)
+            if "--delete-branch" in args:  # as gh does, locally too
+                subprocess.run(["git", "switch", "-q", "main"], check=True)
+                subprocess.run(["git", "branch", "-q", "-D", pr["head"]], check=True)
+                git("branch", "-q", "-D", pr["head"])
+    elif args[:2] == ["pr", "view"] and "mergeCommit" in args:
+        print(pr["merge_commit"])
     elif args[:2] == ["pr", "view"]:
         pr["views"] += 1
         if "pr-closed" in FAIL:
@@ -207,7 +249,7 @@ def quiet(args):
 
 
 TOOLS = {f.__name__: f for f in (xcodebuild, xcrun, xcodegen, security, codesign, hdiutil,
-                                 osascript, minisign, ditto, uname, gh)}
+                                 osascript, curl, minisign, ditto, uname, gh)}
 TOOLS.update(spctl=quiet, sleep=quiet)
 LINUX_TOOLS = {"sed": sed, "plistbuddy": plistbuddy}
 

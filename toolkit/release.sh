@@ -54,6 +54,18 @@ for arg in "$@"; do
   esac
 done
 
+# The version ends up in a sed expression, a tag and file names, so keep it to safe characters.
+check_version() {
+  [[ "$1" =~ ^[0-9][A-Za-z0-9.+-]*$ ]] || die "invalid version '$1' (expected something like 1.2)"
+}
+[ -z "$NEW_VERSION" ] || check_version "$NEW_VERSION"
+
+# Bash arithmetic evaluates whatever it is given, so only do it on plain digits.
+next_build() {
+  [[ "$1" =~ ^[0-9]+$ ]] || die "CFBundleVersion must be a whole number to bump it (got '$1')"
+  echo $((10#$1 + 1))
+}
+
 # ── Locate osxr.json ───────────────────────────────────────────────────────────
 find_config() {
   if [ -n "${OSXR_CONFIG:-}" ]; then
@@ -193,8 +205,10 @@ revert_bump() {
   fi
   echo "  reverted the version bump"
 }
+PUBLISHED_KEY=""
 on_exit() {
   cleanup
+  [ -z "$PUBLISHED_KEY" ] || rm -f "$PUBLISHED_KEY"
   revert_bump
 }
 trap on_exit EXIT
@@ -215,6 +229,14 @@ done
 if [ "$APPLY" = true ]; then
   [ -n "$MINISIGN_PUB_URL" ] || die "osxr.json missing minisignPublicKeyURL.
        Publish your minisign.pub over HTTPS and set the URL (see /osxr:setup)."
+  case "$MINISIGN_PUB_URL" in
+    https://*) ;;
+    *) die "minisignPublicKeyURL must start with https:// (got '${MINISIGN_PUB_URL}')" ;;
+  esac
+  # Fetched now so a dead URL stops the run before the build; step 10 checks the signature with it.
+  PUBLISHED_KEY=$(mktemp)
+  curl -fsSL --proto '=https' --max-time 30 -o "$PUBLISHED_KEY" "$MINISIGN_PUB_URL" \
+    || die "could not download the public key from ${MINISIGN_PUB_URL}"
 fi
 
 [ -f "$PROJECT" ] || [ -d "$PROJECT" ] || die "project not found: ${PROJECT}"
@@ -280,7 +302,7 @@ case "$VERSION_SOURCE" in
     [ -n "$VERSION" ] || die "could not read CFBundleShortVersionString from ${INFO_PLIST}"
     [ -n "$BUILD" ] || die "could not read CFBundleVersion from ${INFO_PLIST}"
     [ -n "$NEW_VERSION" ] && VERSION="$NEW_VERSION"
-    BUILD=$((BUILD + 1))
+    BUILD=$(next_build "$BUILD")
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$INFO_PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "$INFO_PLIST"
     COMMIT_PATHS+=("$INFO_PLIST")
@@ -295,7 +317,7 @@ case "$VERSION_SOURCE" in
     [ -n "$VERSION" ] || die "could not read MARKETING_VERSION from ${PROJECT_YML}"
     [ -n "$BUILD" ] || die "could not read CFBundleVersion from ${PROJECT_YML}"
     [ -n "$NEW_VERSION" ] && VERSION="$NEW_VERSION"
-    BUILD=$((BUILD + 1))
+    BUILD=$(next_build "$BUILD")
     sed -i '' -E "s/^([[:space:]]*MARKETING_VERSION: )\"[^\"]*\"/\1\"${VERSION}\"/" "$PROJECT_YML"
     # Only literal values: a target that points at $(MARKETING_VERSION) or $(CURRENT_PROJECT_VERSION)
     # must keep the reference, or it becomes a second, stale source of truth.
@@ -324,6 +346,7 @@ done < <(json_get commitPaths "" 2>/dev/null || true)
 
 list_bumped_files
 
+check_version "$VERSION"
 TAG="v${VERSION}.${BUILD}"
 git rev-parse "$TAG" >/dev/null 2>&1 && die "tag ${TAG} already exists"
 
@@ -351,17 +374,31 @@ if [ "$RUN_TESTS" = "true" ]; then
   [ "$TEST_STATUS" -eq 0 ] || die "tests failed — not releasing. Full log: build/test.log"
 fi
 
+# run_xcodebuild LOG PATTERN ARGS... — keep the full output in LOG, show the lines matching
+# PATTERN, and stop if xcodebuild fails, even if it left some output behind.
+run_xcodebuild() {
+  local log="$1" pattern="$2" status
+  shift 2
+  set +e
+  xcodebuild "$@" 2>&1 | tee "$log" | grep -E "$pattern"
+  status=${PIPESTATUS[0]}
+  set -e
+  if [ "$status" -ne 0 ]; then
+    grep -E "error:" "$log" | tail -5 >&2 || true
+    die "xcodebuild failed (exit ${status}) — not releasing. Full log: ${log}"
+  fi
+}
+
 # ── 4. Archive ─────────────────────────────────────────────────────────────────
 step "Archiving"
 rm -rf "$ARCHIVE_PATH" "$EXPORT_PATH"
-xcodebuild archive \
+run_xcodebuild build/archive.log "^(warning:|Archive succeeded)" archive \
   -project "$PROJECT" \
   -scheme "$SCHEME" \
   -configuration Release \
   -archivePath "$ARCHIVE_PATH" \
   -destination "generic/platform=macOS" \
-  -allowProvisioningUpdates \
-  | grep -E "^(error:|warning:|Archive succeeded)" || true
+  -allowProvisioningUpdates
 
 [ -d "$ARCHIVE_PATH" ] || die "archive not produced"
 
@@ -380,12 +417,11 @@ cat > "$EXPORT_OPTIONS" <<PLIST
 </plist>
 PLIST
 
-xcodebuild -exportArchive \
+run_xcodebuild build/export.log "^Export succeeded" -exportArchive \
   -archivePath "$ARCHIVE_PATH" \
   -exportPath "$EXPORT_PATH" \
   -exportOptionsPlist "$EXPORT_OPTIONS" \
-  -allowProvisioningUpdates \
-  | grep -E "^(error:|Export succeeded)" || true
+  -allowProvisioningUpdates
 
 APP_PATH=$(find "$EXPORT_PATH" -maxdepth 1 -name "*.app" | head -1)
 [ -n "$APP_PATH" ] || die "no .app found in ${EXPORT_PATH}"
@@ -573,6 +609,10 @@ elif [ -f "${SUMS_PATH}.minisig" ]; then
 else
   die "minisign did not write a signature for ${SUMS_PATH}"
 fi
+# Check it the way a downloader will, with the published key rather than the local one.
+minisign -Vm "$SUMS_PATH" -x "$SIG_PATH" -p "$PUBLISHED_KEY" >/dev/null \
+  || die "the signature does not verify with the public key at ${MINISIGN_PUB_URL}.
+Publish the .pub that matches ${MINISIGN_SECRET_KEY}, or fix minisignPublicKeyURL."
 CHECKSUM=$(awk '{print $1}' "$SUMS_PATH")
 echo "  ${SUMS_PATH} + ${SIG_PATH}"
 
@@ -585,11 +625,19 @@ echo "  ${SUMS_PATH} + ${SIG_PATH}"
 #                           push = push only; fail if the branch is protected
 PR_WAIT_SECONDS="${OSXR_PR_WAIT_SECONDS:-1800}"
 
+# The build and notarization take a while. If the branch moved meanwhile, a direct push would be
+# rejected and a PR would merge the bump on top of source that is not in the DMG.
+git fetch --quiet origin "$RELEASE_BRANCH"
+[ "$(git rev-parse "origin/${RELEASE_BRANCH}")" = "$LOCAL" ] \
+  || die "${RELEASE_BRANCH} changed on origin during the build, so the DMG does not match it.
+Nothing was published. Pull and run the release again."
+
 step "Committing ${TAG}"
 BUMP_BRANCH="release/${TAG}"
 git checkout -q -b "$BUMP_BRANCH"
 git add "${COMMIT_PATHS[@]}"
 git commit -q -m "Release ${TAG}"
+BUMP_SHA=$(git rev-parse HEAD)   # exactly what was built; gh may delete the branch when it merges
 BUMP_PENDING=false   # committed on the bump branch; nothing left to undo
 # Files the bump touched that are not part of the release commit (generated ones, such as an
 # Info.plist xcodegen rewrites) would otherwise stay modified: put them back.
@@ -603,6 +651,7 @@ for bumped in "${BUMPED_FILES[@]}"; do
 done
 
 LANDED=false
+RELEASE_SHA="$BUMP_SHA"   # a PR replaces this with its merge commit
 if [ "$RELEASE_VIA" != "pr" ]; then
   if git push -q origin "${BUMP_BRANCH}:${RELEASE_BRANCH}"; then
     LANDED=true
@@ -639,19 +688,29 @@ if [ "$LANDED" = false ]; then
   until [ "$(gh pr view "$PR_URL" --json state -q .state)" = "MERGED" ]; do
     [ "$(gh pr view "$PR_URL" --json state -q .state)" = "CLOSED" ] && die "${PR_URL} was closed without merging"
     [ "$WAITED" -lt "$PR_WAIT_SECONDS" ] || die "timed out waiting for ${PR_URL} to merge.
-       The notarized DMG, SHA256SUMS and signature are in build/. After it merges, create the
-       release by hand: gh release create ${TAG} ${DMG_PATH} ${SUMS_PATH} ${SIG_PATH} \\
-         --target \$(git rev-parse origin/${RELEASE_BRANCH}) --title \"${RELEASE_NAME}\""
+       The notarized DMG, SHA256SUMS and signature are in build/. If it merges before
+       anything else lands on ${RELEASE_BRANCH}, create the release by hand:
+       gh release create ${TAG} ${DMG_PATH} ${SUMS_PATH} ${SIG_PATH} \\
+         --target \$(gh pr view ${PR_URL} --json mergeCommit -q .mergeCommit.oid) --title \"${RELEASE_NAME}\""
     sleep 10
     WAITED=$((WAITED + 10))
   done
+  RELEASE_SHA=$(gh pr view "$PR_URL" --json mergeCommit -q .mergeCommit.oid)
 fi
 
 git checkout -q "$RELEASE_BRANCH"
 git pull -q --ff-only origin "$RELEASE_BRANCH"
 git branch -D "$BUMP_BRANCH" >/dev/null 2>&1 || true
+# The tag must point at the source in the DMG. If something else landed before the PR merged, the
+# merge commit holds more than that: tag the bump commit, if the merge method kept it.
+if [ "$(git rev-parse "${RELEASE_SHA}^{tree}")" != "$(git rev-parse "${BUMP_SHA}^{tree}")" ]; then
+  git merge-base --is-ancestor "$BUMP_SHA" "origin/${RELEASE_BRANCH}" \
+    || die "other changes landed on ${RELEASE_BRANCH} before the release PR merged, so no commit there
+       matches the DMG. The version bump landed, but no release was created. Run the release again."
+  echo "  other changes landed first — tagging the release commit itself"
+  RELEASE_SHA="$BUMP_SHA"
+fi
 # gh wants a branch or a full SHA as the target, not an abbreviation.
-RELEASE_SHA=$(git rev-parse HEAD)
 git merge-base --is-ancestor "$RELEASE_SHA" "origin/${RELEASE_BRANCH}" \
   || die "${RELEASE_BRANCH} is not in sync with origin after landing the bump"
 

@@ -21,7 +21,7 @@ SCRIPT = HERE.parent / "toolkit" / "release.sh"
 MAC = sys.platform == "darwin"
 
 TOOLS = ["xcodebuild", "xcrun", "xcodegen", "security", "codesign", "hdiutil", "osascript",
-         "minisign", "ditto", "uname", "gh", "spctl", "sleep"]
+         "curl", "minisign", "ditto", "uname", "gh", "spctl", "sleep"]
 
 PROJECT_YML = """\
 settings:
@@ -243,6 +243,32 @@ class PreflightTests(ReleaseTestCase):
     def test_dry_run_does_not_need_the_notary_profile(self):
         self.assertSucceeded(self.release(fail="profile"))
 
+    def test_invalid_version_argument(self):
+        for version in ("v1.2", "1.2/w x", "1.2 3"):
+            with self.subTest(version):
+                self.assertRefused(self.release(version, "--apply"), "invalid version")
+
+    def test_build_number_is_never_evaluated(self):
+        """Bash arithmetic would run the command in the subscript."""
+        ran = self.root / "ran"
+        build = f"PATH[$(touch {ran})]"
+        self.write("project.yml", PROJECT_YML.replace('"5"', f'"{build}"'))
+        (self.project / "App/Info.plist").write_bytes(plistlib.dumps(
+            {"CFBundleShortVersionString": "1.0", "CFBundleVersion": build}))
+        for source in ("xcodegen", "plist"):
+            with self.subTest(source):
+                self.configure(versionSource=source)
+                self.assertRefused(self.release(), "CFBundleVersion must be a whole number")
+                self.assertFalse(ran.exists())
+                self.assertTreeUntouched()
+
+    def test_public_key_url_must_be_https(self):
+        self.configure(minisignPublicKeyURL="http://example.com/minisign.pub")
+        self.assertRefused(self.release("--apply"), "must start with https://")
+
+    def test_unreachable_public_key(self):
+        self.assertRefused(self.release("--apply", fail="key-url"), "could not download the public key")
+
     def test_existing_tag(self):
         self.git("tag", "v1.0.6")
         self.assertRefused(self.release("--apply"), "tag v1.0.6 already exists")
@@ -337,7 +363,18 @@ class FailureTests(ReleaseTestCase):
         self.assertEqual(self.built(), [])
 
     def test_failed_archive(self):
-        self.assertFailsCleanly("archive", "archive not produced")
+        self.assertFailsCleanly("archive", "xcodebuild failed")
+
+    def test_archive_that_fails_after_writing_output(self):
+        self.assertFailsCleanly("archive-late", "Full log: build/archive.log")
+        self.assertIn("script phase failed", self.output)
+
+    def test_export_that_fails_after_writing_the_app(self):
+        self.assertFailsCleanly("export-late", "Full log: build/export.log")
+        self.assertEqual(self.calls("codesign"), [])
+
+    def test_published_key_does_not_match(self):
+        self.assertFailsCleanly("other-key", "does not verify with the public key at")
 
     def test_missing_hardened_runtime(self):
         self.assertFailsCleanly("runtime", "hardened runtime is not enabled")
@@ -352,7 +389,7 @@ class FailureTests(ReleaseTestCase):
 
     def test_wrong_minisign_password(self):
         self.assertFailsCleanly("password", "minisign signing failed after 3 attempts")
-        self.assertEqual(len(self.calls("minisign")), 3)
+        self.assertEqual(len(self.calls("minisign", "-Sm")), 3)
 
     def test_canceled_minisign_password(self):
         self.assertFailsCleanly("password-cancel", "password prompt cancelled")
@@ -363,7 +400,7 @@ class FailureTests(ReleaseTestCase):
     def test_wrong_keychain_password_and_canceled_dialog(self):
         self.assertStopped(self.release("--apply", fail="password-cancel", FAKE_KEYCHAIN="old"),
                            "password prompt cancelled")
-        self.assertEqual(len(self.calls("minisign")), 1)
+        self.assertEqual(len(self.calls("minisign", "-Sm")), 1)
         self.assertNothingPublished()
         self.assertTreeUntouched()
 
@@ -380,7 +417,7 @@ class KeychainPasswordTests(ReleaseTestCase):
     def test_saved_password_signs_without_a_dialog(self):
         self.assertSucceeded(self.release("--apply", FAKE_KEYCHAIN="secret"))
         self.assertEqual(self.dialogs(), [])
-        self.assertEqual(len(self.calls("minisign")), 1)
+        self.assertEqual(len(self.calls("minisign", "-Sm")), 1)
         self.published()
 
     def test_no_saved_password_shows_the_dialog(self):
@@ -392,7 +429,7 @@ class KeychainPasswordTests(ReleaseTestCase):
         self.assertSucceeded(self.release("--apply", FAKE_KEYCHAIN="old"))
         self.assertIn("password saved in the keychain did not work", self.output)
         self.assertEqual(len(self.dialogs()), 1)
-        self.assertEqual(len(self.calls("minisign")), 2)
+        self.assertEqual(len(self.calls("minisign", "-Sm")), 2)
 
     def test_saved_password_is_never_shown_or_passed_as_an_argument(self):
         self.assertSucceeded(self.release("--apply", FAKE_KEYCHAIN="secret"))
@@ -501,6 +538,34 @@ class PublishTests(ReleaseTestCase):
         self.protect_main()
         self.assertSucceeded(self.release("--apply", fail="review,reviewed-later"))
         self.assertReleased()
+
+    def test_main_moves_during_the_build(self):
+        self.assertStopped(self.release("--apply", fail="main-moves"), "changed on origin during the build")
+        self.assertEqual(self.calls("gh"), [])
+        self.assertTreeUntouched()
+
+    def assertTagMatchesTheBuild(self):
+        target = self.published()["--target"]
+        files = self.git("ls-tree", "-r", "--name-only", target, cwd=self.origin).split()
+        self.assertNotIn("other.txt", files)
+        self.assertIn('CFBundleVersion: "6"', self.git("show", f"{target}:project.yml", cwd=self.origin))
+        self.git("merge-base", "--is-ancestor", target, "main", cwd=self.origin)
+
+    def test_main_moves_before_the_merge(self):
+        self.protect_main()
+        self.assertSucceeded(self.release("--apply", fail="main-moves-before-merge"))
+        self.assertTagMatchesTheBuild()
+
+    def test_main_moves_after_the_merge(self):
+        self.protect_main()
+        self.assertSucceeded(self.release("--apply", fail="main-moves-after-merge"))
+        self.assertTagMatchesTheBuild()
+
+    def test_main_moves_before_a_squash_merge(self):
+        self.protect_main()
+        code = self.release("--apply", fail="no-merge-commits,main-moves-before-merge")
+        self.assertStopped(code, "no commit there")
+        self.assertEqual(self.calls("gh", "release"), [])
 
     def test_gives_up_waiting(self):
         self.protect_main()
