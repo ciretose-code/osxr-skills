@@ -72,6 +72,10 @@ push, and on rejection pushes the branch, opens a PR, merges it (`--merge`, then
 merge the PR on GitHub while the script waits (`OSXR_PR_WAIT_SECONDS`, default 1800). The
 release is then created against the merge commit's full SHA.
 
+The tag always points at the source that was built. If `releaseBranch` moves on origin during the
+build, the script stops before committing anything. If something lands just before the PR merges,
+it tags the bump commit itself, or stops if a squash or rebase merge didn't keep that commit.
+
 - `"pr"` — always use a PR (skip the direct push attempt).
 - `"push"` — direct push only; fail if the branch is protected.
 
@@ -79,7 +83,7 @@ release is then created against the merge commit's full SHA.
 
 - `NOTARY_PROFILE` — keychain profile name
 - `MINISIGN_SECRET_KEY` — default `~/.config/osxr/minisign.key` (or `osxr.json` → `minisignSecretKey`)
-- `minisignPublicKeyURL` in `osxr.json` — required for `--apply` (your published `.pub`)
+- `minisignPublicKeyURL` in `osxr.json` — required for `--apply` (your published `.pub`, over `https://`). The script downloads it and checks the new signature against it before publishing
 - `OSXR_PASSWORD_PROMPT` — `gui` (default) uses the minisign key password saved in the keychain as `osxr-minisign` (osxr:setup step 4), or asks for it in a macOS dialog if there is none or it does not work, and pipes it to minisign, so it works without a terminal; `terminal` skips the keychain and lets minisign prompt on the tty
 - `OSXR_CONFIG` — path to `osxr.json` if not walking up from cwd
 - `OSXR_PR_WAIT_SECONDS` — how long to wait for the bump PR to merge (default 1800)
@@ -94,6 +98,10 @@ release is then created against the merge commit's full SHA.
 | `no notary keychain profile` | osxr:setup step 3; only required for `--apply` |
 | `push declined … must be made through a pull request` | Handled by `releaseVia: auto` (PR route). Older script versions failed here after notarizing; update the plugin |
 | Timed out waiting for the bump PR | Merge it on GitHub, then create the release by hand with the command the script printed (DMG + checksums are in `build/`) |
+| `xcodebuild failed` | Read the log it names: `build/archive.log` or `build/export.log` |
+| `does not verify with the public key` | The published `.pub` doesn't match your secret key: publish the right one or fix `minisignPublicKeyURL` |
+| `changed on origin during the build` | Pull, then run the release again |
+| `no commit there matches the DMG` | The bump landed but nothing was published: run the release again |
 | `tag already exists` | bump already shipped, or failed mid-flight — inspect `git tag` / `gh release list` |
 | Version bump left in the tree | Not expected: the script reverts it on a dry run, a failed test or any exit before the bump is committed. If an old script version left one, `git checkout --` the changed files (and `xcodegen generate` for xcodegen projects) |
 
